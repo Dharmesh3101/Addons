@@ -1,0 +1,1262 @@
+// using ClosedXML.Excel;
+// using System;
+// using System.Data;
+// using System.Drawing;
+// using System.IO;
+// using System.Linq;
+// using System.Collections.Generic;
+// using System.Windows.Forms;
+// using System.Runtime.InteropServices;
+// using Microsoft.Win32;
+
+// #nullable disable
+
+// namespace FileComparisonTool
+// {
+//     public partial class Form1 : Form
+//     {
+//         // File paths
+//         string[] baseFilePaths = Array.Empty<string>();
+//         string[] newFilePaths = Array.Empty<string>();
+
+//         // Desktop folder paths
+//         readonly string desktopAddonsRoot = Path.Combine(
+//             Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "Addons");
+
+//         readonly string appBasePath;
+
+//         // UI Controls
+//         Label lblBaseFile;
+//         Label lblNewFile;
+//         Label lblStatus;
+//         CheckBox chkFilter1;
+//         CheckBox chkFilter2;
+//         CheckBox chkFilter3;
+//         Button btnCompareDownload;
+
+//         // Key fields for matching
+//         readonly string[] keyFields = {
+//             "Pat #", "Pat F Name", "Pat L Name",
+//             "Pat Birthdate", "Date", "Appt Type",
+//             "Primary Ins Subscriber No"
+//         };
+
+//         // Filter 3 specific columns
+//         readonly string[] specificColumns = {
+//             "Pat #", "Pat F Name", "Pat L Name",
+//             "Pat Birthdate", "Date", "Appt Type",
+//             "Reason", "ProviderName",
+//             "Primary Insurance Name",
+//             "Primary Ins Subscriber No"
+//         };
+
+//         // Color palette for duplicate groups
+//         readonly XLColor[] groupColors = new XLColor[]
+//         {
+//             XLColor.Yellow,
+//             XLColor.LightGreen,
+//             XLColor.LightSkyBlue,
+//             XLColor.LightSalmon,
+//             XLColor.Lavender,
+//             XLColor.PeachPuff,
+//             XLColor.LightPink,
+//             XLColor.Aquamarine,
+//             XLColor.Khaki,
+//             XLColor.LightCoral,
+//             XLColor.PaleTurquoise,
+//             XLColor.Thistle,
+//             XLColor.LightGoldenrodYellow,
+//             XLColor.MistyRose,
+//             XLColor.PaleGreen,
+//             XLColor.LightCyan,
+//             XLColor.Wheat,
+//             XLColor.Plum,
+//             XLColor.LightSteelBlue,
+//             XLColor.Bisque
+//         };
+
+//         // ─── Track last icon update to avoid redundant writes ───
+//         private int lastIconDay = -1;
+
+//         public Form1()
+//         {
+//             InitializeComponent();
+//             appBasePath = GetReliableAppBasePath();
+//             BuildUI();
+//             Directory.CreateDirectory(desktopAddonsRoot);
+//             UpdateDesktopShortcutIcon();
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  RELIABLE APP BASE PATH
+//         // ──────────────────────────────────────────────
+//         private string GetReliableAppBasePath()
+//         {
+//             // Primary: Executable directory
+//             string exePath = System.Diagnostics.Process
+//                 .GetCurrentProcess().MainModule?.FileName;
+
+//             if (!string.IsNullOrEmpty(exePath))
+//             {
+//                 string exeDir = Path.GetDirectoryName(exePath);
+//                 if (Directory.Exists(Path.Combine(exeDir, "icons")))
+//                     return exeDir;
+//             }
+
+//             // Fallback chain
+//             string[] candidates = {
+//                 AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar),
+//                 Application.StartupPath,
+//                 Environment.CurrentDirectory
+//             };
+
+//             foreach (string dir in candidates)
+//             {
+//                 if (Directory.Exists(Path.Combine(dir, "icons")))
+//                     return dir;
+//             }
+
+//             return Path.GetDirectoryName(exePath)
+//                 ?? AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  GET TODAY'S ICON PATH
+//         // ──────────────────────────────────────────────
+//         private string GetTodayIconPath()
+//         {
+//             int today = DateTime.Now.Day;
+
+//             string iconPath = Path.Combine(appBasePath, "icons", $"{today}.ico");
+//             if (File.Exists(iconPath))
+//                 return iconPath;
+
+//             iconPath = Path.Combine(appBasePath, "favicon.ico");
+//             if (File.Exists(iconPath))
+//                 return iconPath;
+
+//             return null;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FIXED: DESKTOP SHORTCUT ICON UPDATE
+//         // ──────────────────────────────────────────────
+//         private void UpdateDesktopShortcutIcon()
+//         {
+//             try
+//             {
+//                 int today = DateTime.Now.Day;
+
+//                 // Skip if already updated today
+//                 string markerPath = Path.Combine(appBasePath, ".last_icon_day");
+//                 if (File.Exists(markerPath))
+//                 {
+//                     string stored = File.ReadAllText(markerPath).Trim();
+//                     if (stored == today.ToString())
+//                         return; // Already updated today
+//                 }
+
+//                 string iconPath = GetTodayIconPath();
+//                 if (string.IsNullOrEmpty(iconPath))
+//                     return;
+
+//                 string shortcutPath = FindDesktopShortcut();
+//                 if (string.IsNullOrEmpty(shortcutPath))
+//                     return;
+
+//                 // Update shortcut
+//                 Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+//                 if (shellType == null) return;
+
+//                 dynamic shell = Activator.CreateInstance(shellType);
+//                 dynamic shortcut = shell.CreateShortcut(shortcutPath);
+
+//                 string currentIcon = shortcut.IconLocation?.ToString() ?? "";
+//                 string newIconLocation = iconPath + ",0";
+
+//                 // Only update if icon actually changed
+//                 if (currentIcon != newIconLocation)
+//                 {
+//                     shortcut.IconLocation = newIconLocation;
+//                     shortcut.Save();
+
+//                     // Force Windows to refresh
+//                     ForceIconRefresh(shortcutPath);
+//                 }
+
+//                 Marshal.ReleaseComObject(shortcut);
+//                 Marshal.ReleaseComObject(shell);
+
+//                 // Save marker so we don't repeat today
+//                 try { File.WriteAllText(markerPath, today.ToString()); }
+//                 catch { }
+//             }
+//             catch
+//             {
+//                 // Silent fail - icon update is cosmetic
+//             }
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FIXED: FIND DESKTOP SHORTCUT RELIABLY
+//         // ──────────────────────────────────────────────
+//         private string FindDesktopShortcut()
+//         {
+//             string desktopPath = Environment.GetFolderPath(
+//                 Environment.SpecialFolder.Desktop);
+
+//             // 1. Try known names first (fast)
+//             string[] knownNames = {
+//                 "Addons v 2.0.lnk",
+//                 "Addons v2.0.lnk",
+//                 "Addons.lnk",
+//                 "Converter.lnk",
+//                 "FileComparisonTool.lnk"
+//             };
+
+//             foreach (string name in knownNames)
+//             {
+//                 string path = Path.Combine(desktopPath, name);
+//                 if (File.Exists(path))
+//                     return path;
+//             }
+
+//             // 2. Search all .lnk files for our exe
+//             string ourExePath = System.Diagnostics.Process
+//                 .GetCurrentProcess().MainModule?.FileName ?? "";
+//             string ourExeName = Path.GetFileNameWithoutExtension(ourExePath)
+//                 .ToLowerInvariant();
+
+//             // Also check common desktop (for all users)
+//             string[] desktopPaths = {
+//                 desktopPath,
+//                 Environment.GetFolderPath(
+//                     Environment.SpecialFolder.CommonDesktopDirectory)
+//             };
+
+//             foreach (string desktop in desktopPaths)
+//             {
+//                 if (!Directory.Exists(desktop)) continue;
+
+//                 foreach (string lnk in Directory.GetFiles(desktop, "*.lnk"))
+//                 {
+//                     try
+//                     {
+//                         string target = GetShortcutTarget(lnk);
+//                         if (!string.IsNullOrEmpty(target) &&
+//                             target.ToLowerInvariant().Contains(ourExeName))
+//                         {
+//                             return lnk;
+//                         }
+//                     }
+//                     catch { }
+//                 }
+//             }
+
+//             return null;
+//         }
+
+//         private string GetShortcutTarget(string lnkPath)
+//         {
+//             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+//             if (shellType == null) return null;
+
+//             dynamic shell = Activator.CreateInstance(shellType);
+//             dynamic sc = shell.CreateShortcut(lnkPath);
+//             string target = sc.TargetPath?.ToString() ?? "";
+
+//             Marshal.ReleaseComObject(sc);
+//             Marshal.ReleaseComObject(shell);
+
+//             return target;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FIXED: FORCE ICON REFRESH (MULTIPLE METHODS)
+//         // ──────────────────────────────────────────────
+//         private void ForceIconRefresh(string shortcutPath)
+//         {
+//             try
+//             {
+//                 // Method 1: SHChangeNotify for the specific file
+//                 NativeMethods.SHChangeNotify(
+//                     0x00002000,  // SHCNE_UPDATEITEM
+//                     0x0005,      // SHCNF_PATHW
+//                     Marshal.StringToHGlobalUni(shortcutPath),
+//                     IntPtr.Zero);
+
+//                 // Method 2: General association change
+//                 NativeMethods.SHChangeNotify(
+//                     0x08000000,  // SHCNE_ASSOCCHANGED
+//                     0x0000,
+//                     IntPtr.Zero,
+//                     IntPtr.Zero);
+
+//                 // Method 3: Touch the shortcut file to bust cache
+//                 File.SetLastWriteTimeUtc(shortcutPath, DateTime.UtcNow);
+
+//                 // Method 4: Delete user icon cache (aggressive but effective)
+//                 DeleteIconCacheFiles();
+//             }
+//             catch { }
+//         }
+
+//         private void DeleteIconCacheFiles()
+//         {
+//             try
+//             {
+//                 string localAppData = Environment.GetFolderPath(
+//                     Environment.SpecialFolder.LocalApplicationData);
+
+//                 // Windows 10/11 icon cache location
+//                 string cacheDir = Path.Combine(localAppData,
+//                     "Microsoft", "Windows", "Explorer");
+
+//                 if (!Directory.Exists(cacheDir)) return;
+
+//                 // Find icon cache files
+//                 foreach (string file in Directory.GetFiles(
+//                     cacheDir, "iconcache_*.db"))
+//                 {
+//                     try
+//                     {
+//                         File.Delete(file);
+//                     }
+//                     catch
+//                     {
+//                         // File is locked by Explorer - that's OK
+//                         // The SHChangeNotify should still work
+//                     }
+//                 }
+
+//                 // Also try thumbcache
+//                 foreach (string file in Directory.GetFiles(
+//                     cacheDir, "thumbcache_*.db"))
+//                 {
+//                     try { File.Delete(file); }
+//                     catch { }
+//                 }
+//             }
+//             catch { }
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  UI BUILDING
+//         // ──────────────────────────────────────────────
+//         private void BuildUI()
+//         {
+//             // Set window icon
+//             string iconPath = GetTodayIconPath();
+//             if (!string.IsNullOrEmpty(iconPath))
+//             {
+//                 try { this.Icon = new System.Drawing.Icon(iconPath); }
+//                 catch { }
+//             }
+
+//             this.Text = "Addons v2.0";
+//             this.Size = new Size(420, 590);
+//             this.FormBorderStyle = FormBorderStyle.FixedSingle;
+//             this.MaximizeBox = false;
+//             this.StartPosition = FormStartPosition.CenterScreen;
+//             this.BackColor = Color.WhiteSmoke;
+
+//             int left = 20, width = 360, height = 35, top = 15;
+
+//             // ═══════════════════════════════════════
+//             //  GROUP 1: FILE SELECTION
+//             // ═══════════════════════════════════════
+//             GroupBox grpFiles = new GroupBox
+//             {
+//                 Text = "File Selection",
+//                 Location = new Point(left - 5, top),
+//                 Size = new Size(width + 20, 200),
+//                 Font = new Font("Segoe UI", 10, FontStyle.Bold)
+//             };
+//             this.Controls.Add(grpFiles);
+
+//             Button btnSelectBase = new Button
+//             {
+//                 Text = "Select Base File(s)",
+//                 Location = new Point(15, 30),
+//                 Size = new Size(width - 10, height),
+//                 Font = new Font("Segoe UI", 9, FontStyle.Regular),
+//                 BackColor = Color.SteelBlue,
+//                 ForeColor = Color.White,
+//                 FlatStyle = FlatStyle.Flat,
+//                 Cursor = Cursors.Hand
+//             };
+//             btnSelectBase.FlatAppearance.BorderSize = 0;
+//             btnSelectBase.Click += SelectBaseFile;
+//             grpFiles.Controls.Add(btnSelectBase);
+
+//             lblBaseFile = new Label
+//             {
+//                 Text = "No file selected",
+//                 Location = new Point(15, 72),
+//                 Size = new Size(width - 10, 25),
+//                 BackColor = Color.LightGray,
+//                 Font = new Font("Segoe UI", 9),
+//                 AutoEllipsis = true,
+//                 TextAlign = ContentAlignment.MiddleLeft,
+//                 Padding = new Padding(5, 0, 0, 0)
+//             };
+//             grpFiles.Controls.Add(lblBaseFile);
+
+//             Button btnSelectNew = new Button
+//             {
+//                 Text = "Select New File(s)",
+//                 Location = new Point(15, 110),
+//                 Size = new Size(width - 10, height),
+//                 Font = new Font("Segoe UI", 9, FontStyle.Regular),
+//                 BackColor = Color.MediumSeaGreen,
+//                 ForeColor = Color.White,
+//                 FlatStyle = FlatStyle.Flat,
+//                 Cursor = Cursors.Hand
+//             };
+//             btnSelectNew.FlatAppearance.BorderSize = 0;
+//             btnSelectNew.Click += SelectNewFile;
+//             grpFiles.Controls.Add(btnSelectNew);
+
+//             lblNewFile = new Label
+//             {
+//                 Text = "No file selected",
+//                 Location = new Point(15, 152),
+//                 Size = new Size(width - 10, 25),
+//                 BackColor = Color.LightBlue,
+//                 Font = new Font("Segoe UI", 9),
+//                 AutoEllipsis = true,
+//                 TextAlign = ContentAlignment.MiddleLeft,
+//                 Padding = new Padding(5, 0, 0, 0)
+//             };
+//             grpFiles.Controls.Add(lblNewFile);
+
+//             top = grpFiles.Bottom + 15;
+
+//             // ═══════════════════════════════════════
+//             //  GROUP 2: FILTERS
+//             // ═══════════════════════════════════════
+//             GroupBox grpFilters = new GroupBox
+//             {
+//                 Text = "Filters",
+//                 Location = new Point(left - 5, top),
+//                 Size = new Size(width + 20, 170),
+//                 Font = new Font("Segoe UI", 10, FontStyle.Bold)
+//             };
+//             this.Controls.Add(grpFilters);
+
+//             chkFilter1 = new CheckBox
+//             {
+//                 Text = "Filter 1: Addons Only (New Patients)",
+//                 Location = new Point(15, 35),
+//                 Size = new Size(width - 10, 30),
+//                 Font = new Font("Segoe UI", 9, FontStyle.Regular),
+//                 Checked = true
+//             };
+//             grpFilters.Controls.Add(chkFilter1);
+
+//             chkFilter2 = new CheckBox
+//             {
+//                 Text = "Filter 2: Group & Highlight Duplicate Pat#",
+//                 Location = new Point(15, 75),
+//                 Size = new Size(width - 10, 30),
+//                 Font = new Font("Segoe UI", 9, FontStyle.Regular)
+//             };
+//             grpFilters.Controls.Add(chkFilter2);
+
+//             chkFilter3 = new CheckBox
+//             {
+//                 Text = "Filter 3: Specific Columns Only (10 fields)",
+//                 Location = new Point(15, 115),
+//                 Size = new Size(width - 10, 30),
+//                 Font = new Font("Segoe UI", 9, FontStyle.Regular)
+//             };
+//             grpFilters.Controls.Add(chkFilter3);
+
+//             top = grpFilters.Bottom + 15;
+
+//             // ═══════════════════════════════════════
+//             //  GROUP 3: ACTIONS
+//             // ═══════════════════════════════════════
+//             GroupBox grpActions = new GroupBox
+//             {
+//                 Text = "Actions",
+//                 Location = new Point(left - 5, top),
+//                 Size = new Size(width + 20, 80),
+//                 Font = new Font("Segoe UI", 10, FontStyle.Bold)
+//             };
+//             this.Controls.Add(grpActions);
+
+//             btnCompareDownload = new Button
+//             {
+//                 Text = "Compare & Download",
+//                 Location = new Point(15, 30),
+//                 Size = new Size(width - 10, 40),
+//                 Font = new Font("Segoe UI", 10, FontStyle.Bold),
+//                 BackColor = Color.OrangeRed,
+//                 ForeColor = Color.White,
+//                 FlatStyle = FlatStyle.Flat,
+//                 Cursor = Cursors.Hand
+//             };
+//             btnCompareDownload.FlatAppearance.BorderSize = 0;
+//             btnCompareDownload.Click += CompareAndDownload;
+//             grpActions.Controls.Add(btnCompareDownload);
+
+//             top = grpActions.Bottom + 10;
+
+//             // ═══════════════════════════════════════
+//             //  STATUS LABEL
+//             // ═══════════════════════════════════════
+//             string iconStatus = GetTodayIconPath() != null
+//                 ? $"✅ Day {DateTime.Now.Day}"
+//                 : "❌ Not found";
+
+//             lblStatus = new Label
+//             {
+//                 Text = $"Ready | Icon: {iconStatus}",
+//                 Location = new Point(left, top),
+//                 Size = new Size(width, 40),
+//                 Font = new Font("Segoe UI", 8, FontStyle.Italic),
+//                 ForeColor = Color.DarkGray,
+//                 TextAlign = ContentAlignment.MiddleCenter,
+//                 AutoEllipsis = true
+//             };
+//             this.Controls.Add(lblStatus);
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  DAILY FOLDER HELPER
+//         // ──────────────────────────────────────────────
+//         private string GetTodayFolder()
+//         {
+//             string todayFolder = Path.Combine(
+//                 desktopAddonsRoot, DateTime.Now.ToString("yyyy-MM-dd"));
+//             Directory.CreateDirectory(todayFolder);
+//             return todayFolder;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FILE SELECTION HANDLERS
+//         // ──────────────────────────────────────────────
+//         private void SelectBaseFile(object sender, EventArgs e)
+//         {
+//             using OpenFileDialog ofd = new OpenFileDialog
+//             {
+//                 Title = "Select Base File(s)",
+//                 Filter = "Excel and CSV Files|*.xlsx;*.csv",
+//                 Multiselect = true
+//             };
+
+//             if (ofd.ShowDialog() == DialogResult.OK)
+//             {
+//                 baseFilePaths = ofd.FileNames;
+//                 lblBaseFile.Text = baseFilePaths.Length == 1
+//                     ? Path.GetFileName(baseFilePaths[0])
+//                     : $"{baseFilePaths.Length} files selected";
+//                 UpdateStatus($"Base: {baseFilePaths.Length} file(s) loaded");
+//             }
+//         }
+
+//         private void SelectNewFile(object sender, EventArgs e)
+//         {
+//             using OpenFileDialog ofd = new OpenFileDialog
+//             {
+//                 Title = "Select New File(s)",
+//                 Filter = "Excel and CSV Files|*.xlsx;*.csv",
+//                 Multiselect = true
+//             };
+
+//             if (ofd.ShowDialog() == DialogResult.OK)
+//             {
+//                 newFilePaths = ofd.FileNames;
+//                 lblNewFile.Text = newFilePaths.Length == 1
+//                     ? Path.GetFileName(newFilePaths[0])
+//                     : $"{newFilePaths.Length} files selected";
+//                 UpdateStatus($"New: {newFilePaths.Length} file(s) loaded");
+//             }
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  MERGE MULTIPLE FILES
+//         // ──────────────────────────────────────────────
+//         private DataTable MergeFiles(string[] filePaths, string label)
+//         {
+//             if (filePaths.Length == 0)
+//                 return new DataTable();
+
+//             DataTable merged = LoadFileAsDataTable(filePaths[0]);
+
+//             if (filePaths.Length == 1)
+//                 return merged;
+
+//             string baseHeaders = string.Join(",",
+//                 merged.Columns.Cast<DataColumn>().Select(c => c.ColumnName));
+
+//             for (int i = 1; i < filePaths.Length; i++)
+//             {
+//                 DataTable next = LoadFileAsDataTable(filePaths[i]);
+
+//                 string nextHeaders = string.Join(",",
+//                     next.Columns.Cast<DataColumn>().Select(c => c.ColumnName));
+
+//                 if (baseHeaders != nextHeaders)
+//                 {
+//                     throw new Exception(
+//                         $"Header mismatch in {label}!\n\n" +
+//                         $"File 1: {Path.GetFileName(filePaths[0])}\n" +
+//                         $"File {i + 1}: {Path.GetFileName(filePaths[i])}\n\n" +
+//                         $"All files must have identical headers.");
+//                 }
+
+//                 foreach (DataRow row in next.Rows)
+//                     merged.ImportRow(row);
+//             }
+
+//             return merged;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  COMPARE & DOWNLOAD
+//         // ──────────────────────────────────────────────
+//         private void CompareAndDownload(object sender, EventArgs e)
+//         {
+//             if (baseFilePaths.Length == 0 || newFilePaths.Length == 0)
+//             {
+//                 MessageBox.Show("Please select both Base and New files.",
+//                     "Missing Files", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+//                 return;
+//             }
+
+//             if (!chkFilter1.Checked && !chkFilter2.Checked && !chkFilter3.Checked)
+//             {
+//                 MessageBox.Show("Please select at least one filter.",
+//                     "No Filter", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+//                 return;
+//             }
+
+//             try
+//             {
+//                 UpdateStatus("Merging and comparing...");
+//                 this.Cursor = Cursors.WaitCursor;
+//                 Application.DoEvents();
+
+//                 DataTable baseTable = MergeFiles(baseFilePaths, "Base Files");
+//                 DataTable newTable = MergeFiles(newFilePaths, "New Files");
+
+//                 if (!ValidateKeyColumns(baseTable, "Base File") ||
+//                     !ValidateKeyColumns(newTable, "New File"))
+//                 {
+//                     UpdateStatus("Validation failed.");
+//                     this.Cursor = Cursors.Default;
+//                     return;
+//                 }
+
+//                 DataTable addons = GetAddons(baseTable, newTable);
+
+//                 if (addons.Rows.Count == 0 && chkFilter1.Checked)
+//                 {
+//                     MessageBox.Show(
+//                         "No new add-on entries found.\n" +
+//                         "All patients in New File already exist in Base.",
+//                         "No Addons", MessageBoxButtons.OK,
+//                         MessageBoxIcon.Information);
+//                     UpdateStatus("No addons found.");
+//                     this.Cursor = Cursors.Default;
+//                     return;
+//                 }
+
+//                 DataTable resultTable = addons.Copy();
+//                 List<string> duplicatePatNums = new List<string>();
+//                 Dictionary<string, XLColor> patColorMap =
+//                     new Dictionary<string, XLColor>();
+
+//                 if (chkFilter2.Checked)
+//                 {
+//                     resultTable = GroupByPatNum(resultTable,
+//                         out duplicatePatNums);
+//                     patColorMap = BuildColorMap(duplicatePatNums);
+//                 }
+
+//                 if (chkFilter3.Checked)
+//                     resultTable = FilterSpecificColumns(resultTable);
+
+//                 // Build final output (base + addons)
+//                 DataTable finalOutput = baseTable.Copy();
+//                 foreach (DataRow row in addons.Rows)
+//                 {
+//                     DataRow newRow = finalOutput.NewRow();
+//                     foreach (DataColumn col in finalOutput.Columns)
+//                     {
+//                         if (addons.Columns.Contains(col.ColumnName))
+//                             newRow[col.ColumnName] = row[col.ColumnName];
+//                     }
+//                     finalOutput.Rows.Add(newRow);
+//                 }
+
+//                 List<string> finalDuplicates = FindDuplicatePatNums(finalOutput);
+//                 Dictionary<string, XLColor> finalColorMap =
+//                     BuildColorMap(finalDuplicates);
+//                 finalOutput = SortAndGroupTable(finalOutput, finalDuplicates);
+
+//                 // Save files
+//                 string todayFolder = GetTodayFolder();
+//                 string timestamp = DateTime.Now.ToString("HH-mm-ss");
+
+//                 string addonsPath = Path.Combine(todayFolder,
+//                     $"Addons_{DateTime.Now:yyyy-MM-dd}_{timestamp}.xlsx");
+//                 string finalPath = Path.Combine(todayFolder,
+//                     $"FinalOutput_{DateTime.Now:yyyy-MM-dd}_{timestamp}.xlsx");
+
+//                 if (chkFilter2.Checked)
+//                     SaveWithHighlight(resultTable, addonsPath,
+//                         duplicatePatNums, patColorMap);
+//                 else
+//                     SaveDataTableToExcel(resultTable, addonsPath);
+
+//                 SaveWithHighlight(finalOutput, finalPath,
+//                     finalDuplicates, finalColorMap);
+
+//                 // Show results
+//                 string mergeInfo = "";
+//                 if (baseFilePaths.Length > 1)
+//                     mergeInfo += $"Base files merged: {baseFilePaths.Length}\n";
+//                 if (newFilePaths.Length > 1)
+//                     mergeInfo += $"New files merged: {newFilePaths.Length}\n";
+
+//                 MessageBox.Show(
+//                     $"Files saved successfully!\n\n" +
+//                     mergeInfo +
+//                     $"Base Patients: {baseTable.Rows.Count}\n" +
+//                     $"New File Patients: {newTable.Rows.Count}\n" +
+//                     $"Addon Patients: {addons.Rows.Count}\n" +
+//                     $"Final Output Total: {finalOutput.Rows.Count}\n" +
+//                     $"Duplicate Pat# in Addons: {duplicatePatNums.Count}\n" +
+//                     $"Duplicate Pat# in Final: {finalDuplicates.Count}\n\n" +
+//                     $"Saved to:\n{todayFolder}\n\n" +
+//                     $"{Path.GetFileName(addonsPath)}\n" +
+//                     $"{Path.GetFileName(finalPath)}",
+//                     "Success", MessageBoxButtons.OK,
+//                     MessageBoxIcon.Information);
+
+//                 UpdateStatus(
+//                     $"Done! Saved to Desktop/Addons/{DateTime.Now:yyyy-MM-dd}");
+//                 this.Cursor = Cursors.Default;
+//             }
+//             catch (Exception ex)
+//             {
+//                 UpdateStatus("Error occurred.");
+//                 this.Cursor = Cursors.Default;
+//                 MessageBox.Show($"Error: {ex.Message}", "Error",
+//                     MessageBoxButtons.OK, MessageBoxIcon.Error);
+//             }
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  CORE COMPARISON LOGIC
+//         // ──────────────────────────────────────────────
+//         private DataTable GetAddons(DataTable baseTable, DataTable newTable)
+//         {
+//             DataTable addons = newTable.Clone();
+
+//             var existingKeys = new HashSet<string>(
+//                 baseTable.AsEnumerable().Select(r => BuildKey(r)));
+
+//             foreach (DataRow row in newTable.Rows)
+//             {
+//                 if (!existingKeys.Contains(BuildKey(row)))
+//                     addons.ImportRow(row);
+//             }
+
+//             return addons;
+//         }
+
+//         private string BuildKey(DataRow row)
+//         {
+//             return string.Join("||",
+//                 keyFields.Select(k =>
+//                     row.Table.Columns.Contains(k)
+//                         ? NormalizeValue(row[k])
+//                         : ""));
+//         }
+
+//         private string NormalizeValue(object val)
+//         {
+//             if (val == null || val == DBNull.Value)
+//                 return "";
+
+//             string str = val.ToString().Trim().ToLowerInvariant();
+
+//             string[] formats = {
+//                 "dd/MM/yyyy", "d/M/yyyy", "MM/dd/yyyy", "M/d/yyyy",
+//                 "yyyy-MM-dd", "dd-MM-yyyy", "d-M-yyyy",
+//                 "MM/dd/yyyy hh:mm:ss tt", "dd/MM/yyyy HH:mm:ss",
+//                 "M/d/yyyy h:mm:ss tt", "yyyy-MM-dd HH:mm:ss"
+//             };
+
+//             if (DateTime.TryParseExact(str, formats, null,
+//                 System.Globalization.DateTimeStyles.None, out DateTime dt))
+//                 return dt.ToString("dd/MM/yyyy");
+
+//             if (DateTime.TryParse(str, out DateTime dt2))
+//                 return dt2.ToString("dd/MM/yyyy");
+
+//             return str;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FILTER 2: GROUP BY PAT#
+//         // ──────────────────────────────────────────────
+//         private DataTable GroupByPatNum(DataTable table,
+//             out List<string> duplicatePatNums)
+//         {
+//             duplicatePatNums = new List<string>();
+
+//             if (!table.Columns.Contains("Pat #"))
+//                 return table;
+
+//             var patGroups = table.AsEnumerable()
+//                 .GroupBy(r => NormalizeValue(r["Pat #"]))
+//                 .Where(g => !string.IsNullOrEmpty(g.Key))
+//                 .OrderBy(g => g.Key)
+//                 .ToList();
+
+//             foreach (var group in patGroups)
+//             {
+//                 if (group.Count() > 1)
+//                     duplicatePatNums.Add(group.Key);
+//             }
+
+//             DataTable sorted = table.Clone();
+
+//             // Duplicates first
+//             foreach (var group in patGroups.Where(g => g.Count() > 1))
+//                 foreach (var row in group.OrderBy(r => r["Date"]?.ToString()))
+//                     sorted.ImportRow(row);
+
+//             // Then singles
+//             foreach (var group in patGroups.Where(g => g.Count() == 1))
+//                 foreach (var row in group)
+//                     sorted.ImportRow(row);
+
+//             return sorted;
+//         }
+
+//         private DataTable SortAndGroupTable(DataTable table,
+//             List<string> duplicatePatNums)
+//         {
+//             if (!table.Columns.Contains("Pat #") ||
+//                 duplicatePatNums.Count == 0)
+//                 return table;
+
+//             DataTable sorted = table.Clone();
+//             var allRows = table.AsEnumerable().ToList();
+
+//             // Non-duplicates first
+//             foreach (var row in allRows.Where(r =>
+//                 !duplicatePatNums.Contains(NormalizeValue(r["Pat #"]))))
+//                 sorted.ImportRow(row);
+
+//             // Duplicates grouped
+//             var groups = allRows
+//                 .Where(r => duplicatePatNums.Contains(
+//                     NormalizeValue(r["Pat #"])))
+//                 .GroupBy(r => NormalizeValue(r["Pat #"]))
+//                 .OrderBy(g => g.Key);
+
+//             foreach (var group in groups)
+//                 foreach (var row in group.OrderBy(r => r["Date"]?.ToString()))
+//                     sorted.ImportRow(row);
+
+//             return sorted;
+//         }
+
+//         private List<string> FindDuplicatePatNums(DataTable table)
+//         {
+//             if (!table.Columns.Contains("Pat #"))
+//                 return new List<string>();
+
+//             return table.AsEnumerable()
+//                 .GroupBy(r => NormalizeValue(r["Pat #"]))
+//                 .Where(g => g.Count() > 1 && !string.IsNullOrEmpty(g.Key))
+//                 .Select(g => g.Key)
+//                 .ToList();
+//         }
+
+//         private Dictionary<string, XLColor> BuildColorMap(
+//             List<string> duplicatePatNums)
+//         {
+//             var map = new Dictionary<string, XLColor>();
+//             for (int i = 0; i < duplicatePatNums.Count; i++)
+//                 map[duplicatePatNums[i]] = groupColors[i % groupColors.Length];
+//             return map;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FILTER 3: SPECIFIC COLUMNS
+//         // ──────────────────────────────────────────────
+//         private DataTable FilterSpecificColumns(DataTable table)
+//         {
+//             DataTable filtered = new DataTable();
+
+//             foreach (string col in specificColumns)
+//                 if (table.Columns.Contains(col))
+//                     filtered.Columns.Add(col, typeof(string));
+
+//             foreach (DataRow row in table.Rows)
+//             {
+//                 DataRow newRow = filtered.NewRow();
+//                 foreach (DataColumn col in filtered.Columns)
+//                     if (table.Columns.Contains(col.ColumnName))
+//                         newRow[col.ColumnName] =
+//                             row[col.ColumnName]?.ToString() ?? "";
+//                 filtered.Rows.Add(newRow);
+//             }
+
+//             return filtered;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  VALIDATION
+//         // ──────────────────────────────────────────────
+//         private bool ValidateKeyColumns(DataTable table, string fileName)
+//         {
+//             var missing = keyFields
+//                 .Where(k => !table.Columns.Contains(k)).ToList();
+
+//             if (missing.Count > 0)
+//             {
+//                 MessageBox.Show(
+//                     $"{fileName} is missing required columns:\n\n" +
+//                     string.Join("\n", missing.Select(m => $"  - {m}")),
+//                     "Missing Columns", MessageBoxButtons.OK,
+//                     MessageBoxIcon.Error);
+//                 return false;
+//             }
+
+//             return true;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FILE READING
+//         // ──────────────────────────────────────────────
+//         private DataTable LoadFileAsDataTable(string filePath)
+//         {
+//             return filePath.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+//                 ? ReadCsvToTable(filePath)
+//                 : LoadExcelAsDataTable(filePath);
+//         }
+
+//         private DataTable ReadCsvToTable(string path)
+//         {
+//             var dt = new DataTable();
+//             using var reader = new StreamReader(path);
+
+//             string headerLine = reader.ReadLine();
+//             if (string.IsNullOrEmpty(headerLine))
+//                 return dt;
+
+//             var headers = ParseCsvLine(headerLine);
+//             foreach (var h in headers)
+//                 dt.Columns.Add(h.Trim());
+
+//             while (!reader.EndOfStream)
+//             {
+//                 string line = reader.ReadLine();
+//                 if (string.IsNullOrEmpty(line)) continue;
+
+//                 var values = ParseCsvLine(line);
+//                 var row = dt.NewRow();
+
+//                 for (int i = 0; i < Math.Min(values.Length,
+//                     dt.Columns.Count); i++)
+//                     row[i] = values[i].Trim();
+
+//                 dt.Rows.Add(row);
+//             }
+
+//             return dt;
+//         }
+
+//         private string[] ParseCsvLine(string line)
+//         {
+//             var result = new List<string>();
+//             bool inQuotes = false;
+//             string current = "";
+
+//             for (int i = 0; i < line.Length; i++)
+//             {
+//                 char c = line[i];
+
+//                 if (c == '"')
+//                 {
+//                     if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+//                     {
+//                         current += '"';
+//                         i++;
+//                     }
+//                     else
+//                     {
+//                         inQuotes = !inQuotes;
+//                     }
+//                 }
+//                 else if (c == ',' && !inQuotes)
+//                 {
+//                     result.Add(current);
+//                     current = "";
+//                 }
+//                 else
+//                 {
+//                     current += c;
+//                 }
+//             }
+
+//             result.Add(current);
+//             return result.ToArray();
+//         }
+
+//         private DataTable LoadExcelAsDataTable(string filePath)
+//         {
+//             using var wb = new XLWorkbook(filePath);
+//             var ws = wb.Worksheet(1);
+//             var dt = new DataTable();
+//             bool first = true;
+
+//             foreach (var row in ws.RowsUsed())
+//             {
+//                 if (first)
+//                 {
+//                     foreach (var cell in row.CellsUsed())
+//                     {
+//                         string colName = cell.Value.ToString().Trim();
+//                         if (!string.IsNullOrEmpty(colName) &&
+//                             !dt.Columns.Contains(colName))
+//                             dt.Columns.Add(colName);
+//                     }
+//                     first = false;
+//                 }
+//                 else
+//                 {
+//                     if (dt.Columns.Count == 0) continue;
+
+//                     var newRow = dt.NewRow();
+//                     for (int i = 0; i < dt.Columns.Count; i++)
+//                     {
+//                         var cell = row.Cell(i + 1);
+//                         newRow[i] = cell.DataType == XLDataType.DateTime
+//                             ? cell.GetDateTime().ToString("MM/dd/yyyy")
+//                             : cell.Value.ToString().Trim();
+//                     }
+//                     dt.Rows.Add(newRow);
+//                 }
+//             }
+
+//             return dt;
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  FILE SAVING
+//         // ──────────────────────────────────────────────
+//         private void SaveDataTableToExcel(DataTable dt, string path)
+//         {
+//             using var wb = new XLWorkbook();
+//             var ws = wb.Worksheets.Add("Sheet1");
+
+//             // Headers
+//             for (int i = 0; i < dt.Columns.Count; i++)
+//             {
+//                 var cell = ws.Cell(1, i + 1);
+//                 cell.Value = dt.Columns[i].ColumnName;
+//                 cell.Style.Font.Bold = true;
+//                 cell.Style.Fill.BackgroundColor = XLColor.DarkBlue;
+//                 cell.Style.Font.FontColor = XLColor.White;
+//                 cell.Style.Alignment.Horizontal =
+//                     XLAlignmentHorizontalValues.Center;
+//                 cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+//             }
+
+//             // Data
+//             for (int r = 0; r < dt.Rows.Count; r++)
+//             {
+//                 for (int c = 0; c < dt.Columns.Count; c++)
+//                 {
+//                     var cell = ws.Cell(r + 2, c + 1);
+//                     string value = dt.Rows[r][c]?.ToString() ?? "";
+
+//                     cell.Value = FormatCellValue(
+//                         dt.Columns[c].ColumnName, value);
+//                     cell.Style.Border.OutsideBorder =
+//                         XLBorderStyleValues.Thin;
+//                 }
+//             }
+
+//             ws.Columns().AdjustToContents();
+//             ws.SheetView.FreezeRows(1);
+//             wb.SaveAs(path);
+//         }
+
+//         private void SaveWithHighlight(DataTable dt, string path,
+//             List<string> duplicatePatNums,
+//             Dictionary<string, XLColor> patColorMap)
+//         {
+//             using var wb = new XLWorkbook();
+//             var ws = wb.Worksheets.Add("Sheet1");
+
+//             // Headers
+//             for (int i = 0; i < dt.Columns.Count; i++)
+//             {
+//                 var cell = ws.Cell(1, i + 1);
+//                 cell.Value = dt.Columns[i].ColumnName;
+//                 cell.Style.Font.Bold = true;
+//                 cell.Style.Fill.BackgroundColor = XLColor.DarkBlue;
+//                 cell.Style.Font.FontColor = XLColor.White;
+//                 cell.Style.Alignment.Horizontal =
+//                     XLAlignmentHorizontalValues.Center;
+//                 cell.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
+//             }
+
+//             int patNumColIndex = -1;
+//             for (int i = 0; i < dt.Columns.Count; i++)
+//             {
+//                 if (dt.Columns[i].ColumnName == "Pat #")
+//                 {
+//                     patNumColIndex = i;
+//                     break;
+//                 }
+//             }
+
+//             // Data with highlighting
+//             for (int r = 0; r < dt.Rows.Count; r++)
+//             {
+//                 string currentPatNum = patNumColIndex >= 0
+//                     ? NormalizeValue(dt.Rows[r][patNumColIndex])
+//                     : "";
+
+//                 bool isDuplicate = patColorMap.ContainsKey(currentPatNum);
+
+//                 for (int c = 0; c < dt.Columns.Count; c++)
+//                 {
+//                     var cell = ws.Cell(r + 2, c + 1);
+//                     string value = dt.Rows[r][c]?.ToString() ?? "";
+
+//                     cell.Value = FormatCellValue(
+//                         dt.Columns[c].ColumnName, value);
+
+//                     if (isDuplicate)
+//                     {
+//                         cell.Style.Fill.BackgroundColor =
+//                             patColorMap[currentPatNum];
+//                         cell.Style.Font.Bold = true;
+//                     }
+
+//                     cell.Style.Border.OutsideBorder =
+//                         XLBorderStyleValues.Thin;
+//                 }
+//             }
+
+//             ws.Columns().AdjustToContents();
+//             ws.SheetView.FreezeRows(1);
+
+//             // Summary sheet
+//             BuildSummarySheet(wb, dt, duplicatePatNums,
+//                 patColorMap, patNumColIndex, path);
+
+//             wb.SaveAs(path);
+//         }
+
+//         private string FormatCellValue(string columnName, string value)
+//         {
+//             if (columnName.Equals("Date", StringComparison.OrdinalIgnoreCase)
+//                 && DateTime.TryParse(value, out DateTime date))
+//                 return date.ToString("MM/dd/yyyy");
+
+//             if (columnName.Equals("Pat Birthdate",
+//                 StringComparison.OrdinalIgnoreCase)
+//                 && DateTime.TryParse(value, out DateTime bDate))
+//                 return bDate.ToString("MM/dd/yyyy");
+
+//             return value;
+//         }
+
+//         private void BuildSummarySheet(XLWorkbook wb, DataTable dt,
+//             List<string> duplicatePatNums,
+//             Dictionary<string, XLColor> patColorMap,
+//             int patNumColIndex, string path)
+//         {
+//             var ws = wb.Worksheets.Add("Summary");
+
+//             ws.Cell(1, 1).Value = "Summary Report";
+//             ws.Cell(1, 1).Style.Font.Bold = true;
+//             ws.Cell(1, 1).Style.Font.FontSize = 14;
+
+//             ws.Cell(3, 1).Value = "Total Patients:";
+//             ws.Cell(3, 2).Value = dt.Rows.Count;
+
+//             ws.Cell(4, 1).Value = "Duplicate Pat# Groups:";
+//             ws.Cell(4, 2).Value = duplicatePatNums.Count;
+
+//             ws.Cell(6, 1).Value = "Duplicate Pat#";
+//             ws.Cell(6, 1).Style.Font.Bold = true;
+//             ws.Cell(6, 2).Value = "Color";
+//             ws.Cell(6, 2).Style.Font.Bold = true;
+//             ws.Cell(6, 3).Value = "Occurrences";
+//             ws.Cell(6, 3).Style.Font.Bold = true;
+
+//             for (int i = 0; i < duplicatePatNums.Count; i++)
+//             {
+//                 string patNum = duplicatePatNums[i];
+//                 int row = 7 + i;
+
+//                 ws.Cell(row, 1).Value = patNum;
+//                 ws.Cell(row, 1).Style.Fill.BackgroundColor =
+//                     patColorMap[patNum];
+//                 ws.Cell(row, 1).Style.Font.Bold = true;
+
+//                 ws.Cell(row, 2).Value = "████████";
+//                 ws.Cell(row, 2).Style.Fill.BackgroundColor =
+//                     patColorMap[patNum];
+//                 ws.Cell(row, 2).Style.Font.FontColor =
+//                     patColorMap[patNum];
+
+//                 int count = dt.AsEnumerable()
+//                     .Count(r => patNumColIndex >= 0 &&
+//                         NormalizeValue(r[patNumColIndex]) == patNum);
+//                 ws.Cell(row, 3).Value = count;
+//             }
+
+//             int lastRow = 8 + duplicatePatNums.Count;
+//             ws.Cell(lastRow, 1).Value = "Generated:";
+//             ws.Cell(lastRow, 2).Value =
+//                 DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+
+//             ws.Cell(lastRow + 2, 1).Value =
+//                 "Note: Each duplicate Pat# group has a unique color.";
+//             ws.Cell(lastRow + 2, 1).Style.Font.Italic = true;
+//             ws.Cell(lastRow + 2, 1).Style.Font.FontColor = XLColor.Gray;
+
+//             ws.Cell(lastRow + 3, 1).Value =
+//                 $"Saved to: {Path.GetDirectoryName(path)}";
+//             ws.Cell(lastRow + 3, 1).Style.Font.Italic = true;
+//             ws.Cell(lastRow + 3, 1).Style.Font.FontColor = XLColor.Gray;
+
+//             ws.Columns().AdjustToContents();
+//         }
+
+//         // ──────────────────────────────────────────────
+//         //  STATUS
+//         // ──────────────────────────────────────────────
+//         private void UpdateStatus(string message)
+//         {
+//             lblStatus.Text = message;
+//             lblStatus.Refresh();
+//         }
+//     }
+
+//     // ──────────────────────────────────────────────
+//     //  NATIVE METHODS
+//     // ──────────────────────────────────────────────
+//     internal static class NativeMethods
+//     {
+//         [DllImport("shell32.dll")]
+//         public static extern void SHChangeNotify(
+//             int wEventId, int uFlags, IntPtr dwItem1, IntPtr dwItem2);
+//     }
+// }
